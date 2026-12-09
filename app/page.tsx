@@ -1,69 +1,50 @@
+import Link from "next/link";
 import Image from "next/image";
+import { Avatar, Brand, Header, MicIcon } from "./ui";
+import { institute, questions, sources } from "./campus";
 
 export default function Home() {
-  return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+  return <>
+    <Header home />
+    <main id="main-content">
+      <section className="wrap hero" data-enter>
+        <div className="hero-copy">
+          <p className="eyebrow"><span /> THE IIIT BHAGALPUR CAMPUS ASSISTANT</p>
+          <h1>Ask IIIT Bhagalpur <em>anything.</em></h1>
+          <p className="lede">Find the right notice, form, or office in one conversation. Ask Setu by voice or text, then open the official source.</p>
+          <div className="hero-cta"><Link className="button primary" href="/chat"><MicIcon /> Open Setu <span aria-hidden>↗</span></Link><a href="#how" className="text-link">See how it works <span aria-hidden>↓</span></a></div>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+        <div className="hero-visual" data-visual>
+          <Image className="campus-photo" src="/campus-hero.webp" alt="Aerial view of the IIIT Bhagalpur campus in Sabour" fill sizes="(max-width: 780px) 100vw, 55vw" preload />
+          <div className="photo-wash" />
+          <div className="hero-location"><span /> SABOUR, BHAGALPUR</div>
+          <div className="hero-conversation">
+            <span className="mini-mic"><MicIcon size={22} /></span>
+            <div><strong>Talk to Setu</strong><small>Ask a campus question</small></div>
+            <div className="wave" aria-hidden>{[9, 18, 28, 13, 24, 15, 7].map((n, i) => <i key={i} style={{height:n}} />)}</div>
+          </div>
         </div>
-      </main>
-    </div>
-  );
+      </section>
+
+      <section className="section soft" id="questions"><div className="wrap">
+        <p className="eyebrow"><span /> CAMPUS QUESTIONS</p><h2>What are you looking for?</h2>
+        <div className="question-grid">{questions.map(item => <Link className="question-card" key={item.label} href={"/chat?q=" + encodeURIComponent(item.prompt)}>
+          <span aria-hidden className="topic-icon">{item.icon}</span><h3>{item.label}</h3><p>{item.detail}</p><span className="card-link">{item.prompt} <span aria-hidden>↗</span></span>
+        </Link>)}</div>
+      </div></section>
+
+      <section className="section wrap split" id="how">
+        <div><p className="eyebrow"><span /> VOICE & TEXT</p><h2>A conversation you can keep going.</h2>
+          <div className="how-list"><div><MicIcon /><p><strong>Speak hands-free</strong><small>Start once, speak naturally, and interrupt when you have a follow-up.</small></p></div><div><span aria-hidden>✎</span><p><strong>Dictate or type</strong><small>Review your dictated text before sending, or write the question yourself.</small></p></div></div>
+          <Link className="button primary" href="/chat">Open Setu <span aria-hidden>↗</span></Link>
+        </div>
+        <div className="voice-preview"><Avatar /><span className="preview-mic"><MicIcon size={24} /></span><strong>Hands-free conversation</strong><small>Listening when you turn on the mic</small><div className="preview-horizon" aria-hidden /></div>
+      </section>
+
+      <section className="section soft" id="sources"><div className="wrap split"><div><p className="eyebrow"><span /> OFFICIAL SOURCES</p><h2>See where the answer came from.</h2><p className="lede">Open the source to check dates, read the full notice, or find the office that can confirm what to do next.</p></div>
+        <div className="source-preview"><div className="sample-label">Example conversation</div><p className="sample-question">Where can I find scholarship information?</p><p>Start with IIIT Bhagalpur’s Financial Assistance page for information on scholarships and education loans.</p><a className="source-card" href={sources.financial.url}><span aria-hidden>▤</span><div><strong>{sources.financial.title}</strong><small>IIIT Bhagalpur · Official website</small></div><span aria-hidden>↗</span></a></div>
+      </div></section>
+    </main>
+    <footer className="site-footer"><div className="wrap footer-inner"><Brand /><nav aria-label="Footer"><Link href="/chat">Assistant</Link><a href={sources.news.url}>News and notices</a><a href={institute + "/"}>Institute website ↗</a></nav><small>Institute imagery from IIIT Bhagalpur</small></div></footer>
+  </>;
 }
