@@ -1,5 +1,58 @@
-export type Meter = { level: number; low: number; mid: number; high: number };
-export const silence: Meter = { level: 0, low: 0, mid: 0, high: 0 };
+export type Meter = {
+  level: number;
+  low: number;
+  mid: number;
+  high: number;
+  pitchHz: number;
+  pitchNorm: number;
+  centroid: number;
+  clarity: number;
+};
+export const silence: Meter = {
+  level: 0,
+  low: 0,
+  mid: 0,
+  high: 0,
+  pitchHz: 0,
+  pitchNorm: 0,
+  centroid: 0,
+  clarity: 0,
+};
+
+function estimatePitch(samples: Float32Array, sampleRate: number, level: number): { pitchHz: number; clarity: number } {
+  if (level < 0.0015) return { pitchHz: 0, clarity: 0 };
+  const minLag = Math.max(20, Math.floor(sampleRate / 480));
+  const maxLag = Math.min(samples.length - 64, Math.ceil(sampleRate / 70));
+  const windowSize = Math.min(512, samples.length - maxLag);
+  if (windowSize < 64 || maxLag <= minLag) return { pitchHz: 0, clarity: 0 };
+
+  let zeroEnergy = 0;
+  for (let i = 0; i < windowSize; i += 2) zeroEnergy += samples[i] * samples[i];
+  if (zeroEnergy < 1e-6) return { pitchHz: 0, clarity: 0 };
+
+  let bestLag = 0;
+  let bestCorr = 0;
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    let corr = 0;
+    let lagEnergy = 0;
+    for (let i = 0; i < windowSize; i += 2) {
+      const a = samples[i];
+      const b = samples[i + lag];
+      corr += a * b;
+      lagEnergy += b * b;
+    }
+    const denom = Math.sqrt(zeroEnergy * lagEnergy);
+    const norm = denom > 1e-6 ? corr / denom : 0;
+    // Prefer the first strong period over a nearly identical octave/subharmonic.
+    if (bestCorr > 0.88 && lag > bestLag + 2 && norm < bestCorr - 0.015) break;
+    if (norm > bestCorr) {
+      bestCorr = norm;
+      bestLag = lag;
+    }
+  }
+  if (bestCorr < 0.42 || !bestLag) return { pitchHz: 0, clarity: bestCorr };
+  return { pitchHz: sampleRate / bestLag, clarity: Math.min(1, bestCorr) };
+}
 
 export class VoiceAudio {
   private context: AudioContext;
@@ -54,6 +107,12 @@ export class VoiceAudio {
     this.stream?.getAudioTracks().forEach(track => { track.enabled = !muted; });
   }
 
+  readWaveform(buffer: Float32Array<ArrayBuffer>, playback: boolean) {
+    const analyser = playback ? this.output : this.mic;
+    if (analyser && !this.closed) analyser.getFloatTimeDomainData(buffer);
+    else buffer.fill(0);
+  }
+
   measure(playback = false): Meter {
     const analyser = playback ? this.output : this.mic;
     if (!analyser || this.closed) return silence;
@@ -71,11 +130,30 @@ export class VoiceAudio {
     }
     let sum = 0;
     for (const sample of this.samples) sum += sample * sample;
+    const level = Math.sqrt(sum / this.samples.length);
+
+    let weightedSum = 0;
+    let magSum = 0;
+    const maxBin = Math.min(this.spectrum.length - 1, Math.ceil(5500 / binHz));
+    for (let i = 1; i <= maxBin; i++) {
+      const mag = this.spectrum[i];
+      weightedSum += i * binHz * mag;
+      magSum += mag;
+    }
+    const centroidHz = magSum > 0 ? weightedSum / magSum : 0;
+    const centroid = Math.min(1, Math.max(0, (centroidHz - 200) / 2800));
+    const { pitchHz, clarity } = estimatePitch(this.samples, this.context.sampleRate, level);
+    const pitchNorm = pitchHz > 0 ? Math.min(1, Math.max(0, (pitchHz - 85) / 280)) : 0;
+
     return {
-      level: Math.sqrt(sum / this.samples.length),
+      level,
       low: band(this.spectrum, 80, 300),
       mid: band(this.spectrum, 300, 1800),
       high: band(this.spectrum, 1800, 5500),
+      pitchHz,
+      pitchNorm,
+      centroid,
+      clarity,
     };
   }
 
