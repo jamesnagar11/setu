@@ -7,7 +7,7 @@ import { VoiceAudio } from "./audio";
 import { connect, demoTransport, type Citation, type ServerEvent, type Status, type Transport } from "./transport";
 
 export type Turn = { id: string; question: string; answer: string; sources?: Citation[]; verified?: boolean; interrupted?: boolean };
-type Mode = "hands-free" | "dictation" | null;
+type Mode = "mic-check" | "hands-free" | "dictation" | null;
 
 export function useConversation(onDictation: (text: string) => void, onExpired: () => void) {
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -265,13 +265,18 @@ export function useConversation(onDictation: (text: string) => void, onExpired: 
       const device = new VoiceAudio();
       audio.current = device;
       let transmitting = false;
-      const ready = device.start(voiceRequest.signal, demo ? undefined : frame => {
+      const ready = device.start(voiceRequest.signal, demo || next === "mic-check" ? undefined : frame => {
         if (transmitting && capture.current === id && currentStatus.current !== "muted") socket.current?.frame(frame);
       }, () => {
         if (capture.current !== id) return;
         end();
         setNotice("The microphone disconnected. Choose a microphone and try again.");
       });
+      if (next === "mic-check") {
+        await ready;
+        if (capture.current === id) changeStatus("listening");
+        return;
+      }
       const [, connection] = await Promise.all([ready, transport()]);
       if (capture.current !== id || audio.current !== device) { device.close(); return; }
       connection.send({ type: "capture.start", id, mode: next });
