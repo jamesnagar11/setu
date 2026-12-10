@@ -1,5 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
+import { HeaderAuthActions } from "./header-auth";
 
 export function Brand() {
   return <Link href="/" className="brand" aria-label="Setu home">
@@ -19,7 +20,7 @@ export function Header({ home = false }: { home?: boolean }) {
     <div className="wrap header-inner">
       <Brand />
       {home && <nav aria-label="Main navigation"><a href="#questions">What to ask</a><a href="#how">How it works</a><a href="#sources">Sources</a></nav>}
-      <div className="header-actions"><Link className="plain-link" href="/signin">Sign in</Link><InstituteMark /></div>
+      <div className="header-actions"><HeaderAuthActions /><InstituteMark /></div>
     </div>
   </header>;
 }
