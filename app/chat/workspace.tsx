@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Brand, InstituteMark, MicIcon, Avatar } from "../ui";
 import { questions, sources } from "../campus";
-import { demo, enterDemo, session, signOut, type User } from "../(Auth)/session";
+import { isDemoMode, useAuthStore } from "@/lib/auth/store";
 import { Horizon } from "./horizon";
 import { useConversation } from "./use-conversation";
 import type { Status } from "./transport";
@@ -17,8 +17,14 @@ const labels: Record<Status, string> = {
 };
 
 export default function Workspace() {
-  const [user, setUser] = useState<User | null>(null);
-  const [checking, setChecking] = useState(true);
+  const hasHydrated = useAuthStore((state) => state.hasHydrated);
+  const user = useAuthStore((state) => state.user);
+  const isCheckingSession = useAuthStore((state) => state.isCheckingSession);
+  const storeError = useAuthStore((state) => state.error);
+  const signOut = useAuthStore((state) => state.signOut);
+  const clearSession = useAuthStore((state) => state.clearSession);
+  const enterDemo = useAuthStore((state) => state.enterDemo);
+
   const [accountError, setAccountError] = useState("");
   const [draft, setDraft] = useState("");
   const [leaving, setLeaving] = useState(false);
@@ -26,28 +32,33 @@ export default function Workspace() {
   const composer = useRef<HTMLTextAreaElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  
   const appendDictation = useCallback((text: string) => {
     setDraft(previous => [previous.trimEnd(), text].filter(Boolean).join(" ").slice(0, 4000));
     composer.current?.focus();
   }, []);
-  const expire = useCallback(() => { setUser(null); dialog.current?.showModal(); }, []);
+  const expire = useCallback(() => {
+    clearSession();
+    dialog.current?.showModal();
+  }, [clearSession]);
   const conversation = useConversation(appendDictation, expire);
 
+  const checking = !hasHydrated || isCheckingSession;
+
   useEffect(() => {
-    const request = new AbortController();
-    const fromQuestion = new URLSearchParams(location.search).get("q");
+    let cancelled = false;
     Promise.resolve().then(() => {
-      if (request.signal.aborted) return;
+      if (cancelled) return;
+      const fromQuestion = new URLSearchParams(location.search).get("q");
       const fromAuth = sessionStorage.getItem(draftKey);
       sessionStorage.removeItem(draftKey);
-      if (fromAuth || fromQuestion) setDraft((fromAuth || fromQuestion || "").slice(0, 4000));
+      if (fromAuth || fromQuestion) {
+        setDraft((fromAuth || fromQuestion || "").slice(0, 4000));
+      }
     });
-    const timer = setTimeout(() => request.abort(), 10000);
-    let mounted = true;
-    session(request.signal).then(result => { if (mounted) setUser(result); })
-      .catch(() => { if (mounted) setAccountError("The account service is unavailable. You can still explore the assistant."); })
-      .finally(() => { if (mounted) setChecking(false); clearTimeout(timer); });
-    return () => { mounted = false; request.abort(); clearTimeout(timer); };
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -84,10 +95,9 @@ export default function Workspace() {
     setLeaving(true);
     conversation.end();
     try {
-      await signOut();
+      signOut();
       conversation.clear();
       setDraft("");
-      setUser(null);
       setAccountError("");
     } catch (error) {
       setAccountError(error instanceof Error ? error.message : "Sign-out failed. Try again.");
@@ -100,16 +110,16 @@ export default function Workspace() {
   const waiting = status === "connecting";
   const locked = checking || leaving;
   const statusText = waiting && mode ? "Opening microphone" : dictating && status === "thinking" ? "Transcribing" : dictating && status === "listening" ? "Recording dictation" : labels[status];
-  const notices = conversation.notice || accountError;
+  const notices = conversation.notice || accountError || storeError;
   const lastTurn = conversation.turns.at(-1);
   const pending = !!lastTurn && !lastTurn.sources && !lastTurn.interrupted;
 
   return <>
     <header className="site-header"><div className="wrap header-inner"><Brand />
       <div className="header-actions">
-        {demo && <span className="demo-tag">Local demo</span>}
+        {isDemoMode && <span className="demo-tag">Local demo</span>}
         {user ? <button className="plain-link" onClick={logout} disabled={leaving}>{leaving ? "Signing out…" : "Sign out"}</button>
-          : <Link className="plain-link" href="/signin" onClick={rememberDraft}>Sign in</Link>}
+          : <Link className="plain-link" href="/sign-in" onClick={rememberDraft}>Sign in</Link>}
         <InstituteMark />
       </div>
     </div></header>
@@ -135,7 +145,7 @@ export default function Workspace() {
         </section>
 
         <section className="chat-panel" aria-labelledby="conversation-heading">
-          <div className="chat-heading"><h2 id="conversation-heading">Conversation</h2><span>{demo ? "Sample answers" : "Campus sources"}</span></div>
+          <div className="chat-heading"><h2 id="conversation-heading">Conversation</h2><span>{isDemoMode ? "Sample answers" : "Campus sources"}</span></div>
           <div className="transcript" ref={transcript} onScroll={event => {
             const el = event.currentTarget;
             follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
@@ -152,7 +162,7 @@ export default function Workspace() {
                   setDraft(turn.question);
                   composer.current?.focus();
                 }}>Edit and resend ↗</button>}
-                {turn.verified === false && !demo && <p className="weaker">Setu couldn’t verify this answer. <a href={sources.news.url}>Check institute notices ↗</a></p>}
+                {turn.verified === false && !isDemoMode && <p className="weaker">Setu couldn’t verify this answer. <a href={sources.news.url}>Check institute notices ↗</a></p>}
                 {turn.sources?.map((source, i) => <a className="source-card" key={source.url + i} href={source.url} target="_blank" rel="noreferrer">
                   <span aria-hidden>▤</span><div><strong>{source.title}</strong><small>{[source.section, source.office, source.date].filter(Boolean).join(" · ") || "Open source"}</small></div><span aria-hidden>↗</span>
                 </a>)}
@@ -185,9 +195,9 @@ export default function Workspace() {
       <form method="dialog"><button className="dialog-close" aria-label="Close signin prompt" autoFocus>×</button></form>
       <h2 id="gate-heading">Sign in to talk to Setu</h2>
       <p>Your question stays in the composer while you sign in.</p>
-      <Link href="/signin" onClick={rememberDraft} className="button primary">Sign in <span aria-hidden>↗</span></Link>
-      <Link href="/signup" onClick={rememberDraft} className="button secondary">Create an account</Link>
-      {demo && <button type="button" className="text-link" onClick={() => { setUser(enterDemo()); dialog.current?.close(); }}>Use demo account ↗</button>}
+      <Link href="/sign-in" onClick={rememberDraft} className="button primary">Sign in <span aria-hidden>↗</span></Link>
+      <Link href="/sign-up" onClick={rememberDraft} className="button secondary">Create an account</Link>
+      {isDemoMode && <button type="button" className="text-link" onClick={() => { enterDemo(); dialog.current?.close(); }}>Use demo account ↗</button>}
     </dialog>
   </>;
 }

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AuthBootstrap } from "@/lib/auth/auth-bootstrap";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -16,6 +17,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" data-type="software">
       <body>
+        <AuthBootstrap />
         <a className="skip" href="#main-content">Skip to content</a>
         {children}
       </body>
