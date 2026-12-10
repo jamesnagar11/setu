@@ -1,3 +1,6 @@
+import { io } from "socket.io-client";
+import { API_BASE_URL } from "@/lib/auth/api";
+import { useAuthStore } from "@/lib/auth/store";
 import { questions, sources } from "../campus";
 
 export type Citation = { title: string; url: string; section?: string; date?: string; office?: string };
@@ -37,12 +40,11 @@ function validCitation(value: unknown): value is Citation {
   try { return new URL(item.url).protocol === "https:"; } catch { return false; }
 }
 
-function parseEvent(text: string): ServerEvent | "ready" | null {
+function parseEvent(text: string): ServerEvent | null {
   if (text.length > 65536) return null;
   try {
     const value = JSON.parse(text);
     if (!value || value.v !== 1) return null;
-    if (value.type === "ready") return value.inputRate === 16000 && value.outputRate === 24000 ? "ready" : null;
     if (value.type === "error" && typeof value.message === "string" && typeof value.code === "string" &&
         (value.id === undefined || typeof value.id === "string")) return value;
     if (typeof value.id !== "string") return null;
@@ -60,59 +62,79 @@ function parseEvent(text: string): ServerEvent | "ready" | null {
 
 export function connect(handlers: Handlers, signal: AbortSignal): Promise<Transport> {
   return new Promise((resolve, reject) => {
-    const url = new URL("/api/assistant/ws", location.href);
-    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(url);
-    socket.binaryType = "arraybuffer";
-    let ready = false;
+    const store = useAuthStore.getState();
+    const socket = io(API_BASE_URL, {
+      auth: { accessToken: store.accessToken ?? "" },
+      transports: ["polling"], withCredentials: true, reconnection: false, autoConnect: false,
+      timeout: 8000,
+    });
     let intentional = false;
-    const timer = setTimeout(() => fail(new Error("Setu did not respond. Try again.")), 8000);
-    const close = () => {
-      intentional = true;
-      clearTimeout(timer);
-      signal.removeEventListener("abort", abort);
-      socket.close();
-    };
-    function fail(error: Error) { close(); reject(error); }
-    function abort() { fail(new DOMException("Cancelled", "AbortError")); }
-    signal.addEventListener("abort", abort, { once: true });
-    if (signal.aborted) { abort(); return; }
-    socket.onopen = () => socket.send(JSON.stringify({ v: 1, type: "hello", inputRate: 16000, outputRate: 24000 }));
-    socket.onmessage = ({ data }) => {
-      if (typeof data !== "string") {
-        if (ready && !intentional && data instanceof ArrayBuffer) handlers.audio(data);
+    let ready = false;
+    let frames: Uint8Array[] = [];
+    const flush = () => {
+      if (!frames.length || !socket.connected) return;
+      const batch = new Uint8Array(frames.length * 640);
+      frames.forEach((frame, index) => batch.set(frame, index * 640));
+      frames = [];
+      if (socket.io.engine.writeBuffer.length > 10) {
+        close();
+        handlers.event({
+          type: "error",
+          code: "audio_backpressure",
+          message: "The connection could not keep up with microphone audio. Start hands-free again.",
+        });
         return;
       }
-      const event = parseEvent(data);
-      if (intentional || !event) return;
-      if (!ready && event === "ready") {
-        ready = true;
-        clearTimeout(timer);
-        resolve({
-          send(payload) {
-            if (socket.readyState !== WebSocket.OPEN) throw new Error("The assistant connection is closed.");
-            socket.send(JSON.stringify({ v: 1, ...payload }));
-          },
-          frame(frame) {
-            if (socket.readyState !== WebSocket.OPEN) return;
-            if (socket.bufferedAmount > 64000) {
-              close();
-              handlers.disconnected(false);
-              return;
-            }
-            socket.send(frame);
-          },
-          close,
-        });
-      } else if (ready && event !== "ready") handlers.event(event);
+      socket.emit("audio", batch.buffer);
     };
-    socket.onclose = ({ code }) => {
-      clearTimeout(timer);
+    const close = () => {
+      intentional = true;
+      frames = [];
       signal.removeEventListener("abort", abort);
-      if (intentional) return;
-      if (!ready) reject(new Error(code === 4401 ? "Your session expired. Sign in again." : "The assistant service is unavailable."));
-      if (ready || code === 4401) handlers.disconnected(code === 4401);
+      socket.disconnect();
     };
+    function abort() {
+      close();
+      reject(new DOMException("Cancelled", "AbortError"));
+    }
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    socket.on("connect", () => {
+      ready = true;
+      resolve({
+        send(event) {
+          if (event.type === "capture.mute" && event.muted) frames = [];
+          else flush();
+          if (!socket.connected) throw new Error("The assistant connection is closed.");
+          socket.emit("control", event);
+        },
+        frame(frame) {
+          if (!socket.connected || frame.byteLength !== 640) return;
+          frames.push(new Uint8Array(frame));
+          if (frames.length === 5) flush();
+        },
+        close,
+      });
+    });
+    socket.on("assistant", value => {
+      const event = parseEvent(JSON.stringify(value));
+      // An auth failure may close the transport synchronously through the workspace.
+      if (!intentional && event) handlers.event(event);
+    });
+    socket.on("connect_error", error => {
+      if (intentional) return;
+      const expired = error.message === "unauthenticated";
+      close();
+      reject(new Error(expired ? "Your session expired. Sign in again." : error.message));
+      if (expired) handlers.disconnected(true);
+    });
+    socket.on("disconnect", () => {
+      if (!intentional && ready) {
+        close();
+        handlers.disconnected(false);
+      }
+    });
+    socket.connect();
   });
 }
 

@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { demo } from "../(Auth)/session";
 import { questions } from "../campus";
 import { VoiceAudio } from "./audio";
-import { connect, demoTransport, type Citation, type ServerEvent, type Status, type Transport } from "./transport";
+import { demoTransport, type Citation, type ServerEvent, type Status } from "./transport";
+
+import { useSocketSession } from "./socket-provider";
 
 export type Turn = { id: string; question: string; answer: string; sources?: Citation[]; verified?: boolean; interrupted?: boolean };
 type Mode = "mic-check" | "hands-free" | "dictation" | null;
@@ -18,9 +20,7 @@ export function useConversation(onDictation: (text: string) => void, onExpired: 
   const audio = useRef<VoiceAudio | null>(null);
   const currentStatus = useRef<Status>("idle");
   const currentMode = useRef<Mode>(null);
-  const socket = useRef<Transport | null>(null);
-  const controller = useRef<AbortController | null>(null);
-  const opening = useRef<Promise<Transport> | null>(null);
+  const { socket, controller, opening, connectSocket } = useSocketSession();
   const voiceController = useRef<AbortController | null>(null);
   const capture = useRef("");
   const active = useRef("");
@@ -58,7 +58,7 @@ export function useConversation(onDictation: (text: string) => void, onExpired: 
     stopSound();
     audio.current?.close();
     audio.current = null;
-  }, [stopSound]);
+  }, [controller, opening, socket, stopSound]);
 
   const end = useCallback((next: Status = "idle") => {
     const interrupted = active.current;
@@ -138,13 +138,16 @@ export function useConversation(onDictation: (text: string) => void, onExpired: 
       replyText.current = "";
       changeStatus("listening");
       setTurns(previous => [...previous, { id: event.id, question: "", answer: "" }]);
-      timeoutReply();
+      if (demo) timeoutReply();
       return;
     }
     if (event.type === "transcript" && event.id === capture.current && currentMode.current === "dictation") {
       setPartial(event.text);
       if (event.final) {
         clearTimeout(replyTimer.current);
+        clearTimeout(recordingTimer.current);
+        audio.current?.close();
+        audio.current = null;
         capture.current = "";
         changeMode(null);
         changeStatus("idle");
@@ -159,9 +162,14 @@ export function useConversation(onDictation: (text: string) => void, onExpired: 
     if (event.id !== active.current) return;
     switch (event.type) {
       case "transcript":
-        timeoutReply();
+        if (demo) timeoutReply();
         updateTurn(event.id, turn => ({ ...turn, question: event.text }));
-        if (event.final && currentStatus.current !== "muted") changeStatus("thinking");
+        if (event.final && !demo) {
+          clearTimeout(replyTimer.current);
+          active.current = "";
+          if (!event.text.trim()) setTurns(previous => previous.filter(turn => turn.id !== event.id));
+          if (currentStatus.current !== "muted") changeStatus("listening");
+        } else if (event.final && currentStatus.current !== "muted") changeStatus("thinking");
         break;
       case "answer.delta":
         timeoutReply();
@@ -212,7 +220,7 @@ export function useConversation(onDictation: (text: string) => void, onExpired: 
         if (expired) onExpired();
       },
     };
-    const promise = demo ? Promise.resolve(demoTransport(handlers)) : connect(handlers, request.signal);
+    const promise = demo ? Promise.resolve(demoTransport(handlers)) : connectSocket(handlers, request.signal);
     opening.current = promise;
     try {
       const connection = await promise;
